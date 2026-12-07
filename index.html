@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TubeMark – Markdown to YouTube description converter</title>
+    <meta name="description" content="Convert Markdown bold and italic to YouTube description formatting, with automatic fixes for punctuation that breaks it.">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="brand">
+            <span class="brand-mark">T</span>
+            Mark2Tube
+        </div>
+        <span class="tagline">Markdown → YouTube description</span>
+    </div>
+</header>
+
+<main>
+    <h1 class="page-title">Markdown to YouTube description</h1>
+    <p class="page-sub">
+        Paste Markdown, get text that YouTube actually formats, even with parentheses, commas and other punctuation.
+    </p>
+
+    <section class="toolbar" aria-label="Conversion settings">
+        <label>
+            <input type="checkbox" id="trimContent" checked>
+            Trim spaces inside formatted text
+        </label>
+        <label>
+            <input type="checkbox" id="autoConvert" checked>
+            Auto-convert
+        </label>
+        <span class="divider" aria-hidden="true"></span>
+        <label>
+            <span class="field-label">Adjacent punctuation</span>
+            <select id="spacingMode">
+                <option value="absorb" selected>Absorb into segment: *(word)*</option>
+                <option value="space">Add a space: ( *word* )</option>
+            </select>
+        </label>
+        <label>
+            <span class="field-label">Space character</span>
+            <select id="spaceChar">
+                <option value=" ">Regular space</option>
+                <option value="&#x200A;">Hair space (U+200A)</option>
+                <option value="&#x2009;">Thin space (U+2009)</option>
+                <option value="&#x00A0;">Non-breaking space (U+00A0)</option>
+            </select>
+        </label>
+    </section>
+
+    <div class="grid-3">
+        <section class="panel">
+            <div class="panel-header">
+                <span>Markdown</span>
+                <span id="charCountIn" class="char-count"></span>
+            </div>
+            <textarea
+                    id="input"
+                    spellcheck="false"
+                    aria-label="Markdown input"
+                    placeholder="Paste your Markdown here…
+
+Example:
+Here is some **bold text** and *italic text*.
+
+You can also do ***both***, (**even in parentheses**)."></textarea>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <span>Preview</span>
+            </div>
+            <div id="markdownPreview" class="preview markdown-preview" aria-label="Markdown preview"></div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <span>YouTube description</span>
+                <span class="header-actions">
+                    <span id="charCountOut" class="char-count"></span>
+                </span>
+            </div>
+            <div id="output" class="preview" aria-label="YouTube output"></div>
+        </section>
+    </div>
+
+    <div class="actions">
+        <button id="copyBtn">Copy result</button>
+        <button id="convertBtn" class="secondary">Convert</button>
+        <button id="clearBtn" class="secondary">Clear</button>
+        <span id="status" class="status" role="status" aria-live="polite"></span>
+    </div>
+
+    <section class="info">
+        <div class="info-card">
+            <h3>Why does formatting break?</h3>
+            YouTube only formats <code>*text*</code> when the opening marker follows a space (or line start)
+            and the closing marker is followed by a space (or line end). <code>(*text*)</code> is ignored.
+        </div>
+        <div class="info-card">
+            <h3>Absorb mode</h3>
+            Moves adjacent punctuation inside the segment: <code>(**word**)</code> becomes <code>*(word)*</code>.
+            Keeps the text clean, but the punctuation becomes bold or italic.
+        </div>
+        <div class="info-card">
+            <h3>Space mode</h3>
+            Inserts a space on each side instead: <code>( *word* )</code>. Punctuation stays unformatted.
+            Try a hair or thin space to keep it nearly invisible.
+        </div>
+    </section>
+
+    <details>
+        <summary>View generated syntax tree (AST)</summary>
+        <pre id="astPreview"></pre>
+    </details>
+</main>
+
+<footer>Mark2Tube · Runs entirely in your browser, nothing is uploaded.</footer>
+
+<script type="module">
+    import { MarkdownToYouTube } from "./index.js";
+
+    const MAX_DESCRIPTION = 5000;
+
+    const $ = (id) => document.getElementById(id);
+    const inputEl = $("input");
+    const outputEl = $("output");
+    const previewEl = $("markdownPreview");
+    const statusEl = $("status");
+    const astEl = $("astPreview");
+    const copyBtn = $("copyBtn");
+    const convertBtn = $("convertBtn");
+    const clearBtn = $("clearBtn");
+    const trimBox = $("trimContent");
+    const autoBox = $("autoConvert");
+    const modeSelect = $("spacingMode");
+    const spaceSelect = $("spaceChar");
+    const countIn = $("charCountIn");
+    const countOut = $("charCountOut");
+
+    const defaultCopyLabel = copyBtn.textContent;
+
+    function getService() {
+        return new MarkdownToYouTube({
+            trimContent: trimBox.checked,
+            spacingMode: modeSelect.value,
+            spaceChar: spaceSelect.value,
+        });
+    }
+
+    function resetStatus() {
+        statusEl.textContent = "";
+        statusEl.classList.remove("ok");
+    }
+
+    function update() {
+        const text = inputEl.value;
+        const service = getService();
+        const { tree, result, htmlPreview } = service.convert(text);
+
+        outputEl.textContent = result;
+        previewEl.innerHTML = htmlPreview || "";
+        astEl.textContent = service.treeToString(tree);
+
+        countIn.textContent = `${text.length.toLocaleString("en-US")} chars`;
+        countOut.textContent = `${result.length.toLocaleString("en-US")} / ${MAX_DESCRIPTION.toLocaleString("en-US")}`;
+        countOut.classList.toggle("over", result.length > MAX_DESCRIPTION);
+
+        resetStatus();
+    }
+
+    async function copyResult() {
+        const text = outputEl.textContent;
+        if (!text) return;
+
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch {
+            statusEl.textContent = "Copy failed. Select the text and copy it manually.";
+            return;
+        }
+
+        statusEl.textContent = "Copied to clipboard";
+        statusEl.classList.add("ok");
+        copyBtn.classList.add("success");
+        copyBtn.textContent = "Copied";
+
+        setTimeout(() => {
+            copyBtn.classList.remove("success");
+            copyBtn.textContent = defaultCopyLabel;
+        }, 1800);
+    }
+
+    convertBtn.addEventListener("click", update);
+    copyBtn.addEventListener("click", copyResult);
+
+    clearBtn.addEventListener("click", () => {
+        inputEl.value = "";
+        update();
+        inputEl.focus();
+    });
+
+    inputEl.addEventListener("input", () => {
+        if (autoBox.checked) update();
+    });
+
+    [trimBox, modeSelect, spaceSelect].forEach((el) =>
+        el.addEventListener("change", update)
+    );
+
+    update();
+</script>
+</body>
+</html>
