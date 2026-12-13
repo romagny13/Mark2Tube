@@ -166,6 +166,7 @@ summary:focus-visible {
     .grid-3 {
         grid-template-columns: 1fr;
     }
+
     .divider {
         display: none;
     }
@@ -382,4 +383,23 @@ footer {
     font-size: 0.8rem;
     text-align: center;
     padding: 1rem;
+}
+
+.warnings {
+    margin: .75rem 0;
+    padding: .6rem .9rem;
+    border-radius: 6px;
+    background: #fff7e0;
+    border: 1px solid #f0c36d;
+    color: #6b4e00;
+}
+
+.warnings.is-error {
+    background: #fdecea;
+    border-color: #f1a9a0;
+    color: #8a1c10;
+}
+
+.warnings[hidden] {
+    display: none;
 }

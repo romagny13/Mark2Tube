@@ -41,16 +41,40 @@ export class RootNode extends Node {
     }
 }
 
+/**
+ * YouTube rejects "<" and ">" in descriptions.
+ * Handled cases, in this order:
+ *  <https://…>   → https://…   (Markdown autolink)
+ *  <br>, <br/>   → line break
+ *  <b>, </div>…  → removed     (HTML tags)
+ *  "> " at the start of a line → removed (Markdown blockquote, including "> > ")
+ *  any remaining < or >        → removed
+ */
+export const AngleBrackets = {
+    count: (text) => (text.match(/[<>]/g) ?? []).length,
+
+    strip(text) {
+        return text
+            .replace(/<(https?:\/\/[^\s<>]+)>/gi, "$1")
+            .replace(/<br\s*\/?>/gi, "\n")
+            .replace(/<\/?[a-z][^<>]*>/gi, "")
+            .replace(/^[ \t]*(?:>[ \t]?)+/gm, "")
+            .replace(/[<>]/g, "");
+    },
+};
+
+
 export class MarkdownParser {
     /**
-     * Match priority order:
-     * ***...***  → bold-italic
-     * **...**    → bold
-     * *...*      → italic
-     *
-     * Non-greedy regex with alternation.
+     * Inline priority: ***…*** → bold-italic, **…** → bold, *…* → italic.
+     * [^\n] : un segment ne peut jamais traverser un saut de ligne.
      */
-    static PATTERN = /(\*\*\*([\s\S]+?)\*\*\*|\*\*([\s\S]+?)\*\*|\*([\s\S]+?)\*)/g;
+    static PATTERN = /(\*\*\*([^\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|\*([^\n]+?)\*)/g;
+
+    /** Puce de liste : "* ", "- " ou "+ " en début de ligne (indentation permise). */
+    static BULLET = /^(\s*)[*+-]\s+(.*)$/;
+
+    static BULLET_CHAR = "•";
 
     #trimContent;
 
@@ -62,6 +86,24 @@ export class MarkdownParser {
         const root = new RootNode();
         if (!text) return root;
 
+        text.split(/\r?\n/).forEach((line, i) => {
+            if (i > 0) root.append(new TextNode("\n"));
+
+            const bullet = line.match(MarkdownParser.BULLET);
+            if (bullet) {
+                root.append(new TextNode(`${bullet[1]}${MarkdownParser.BULLET_CHAR} `));
+                line = bullet[2];
+            }
+
+            this.#parseInline(line, root);
+        });
+
+        return root;
+    }
+
+    #parseInline(text, root) {
+        if (!text) return;
+
         let lastIndex = 0;
         const pattern = new RegExp(
             MarkdownParser.PATTERN.source,
@@ -72,30 +114,22 @@ export class MarkdownParser {
             const fullMatch = match[0];
             const start = match.index;
 
-            // 1. Plain text before the matched segment
             if (start > lastIndex) {
                 root.append(new TextNode(text.slice(lastIndex, start)));
             }
 
-            // 2. Inner content of the segment
             let content = match[2] ?? match[3] ?? match[4] ?? "";
             if (this.#trimContent) content = content.trim();
 
-            // Skip empty segments (e.g. "** **" after trim)
             if (content.length === 0) {
                 lastIndex = start + fullMatch.length;
                 continue;
             }
 
-            // 3. Create the appropriate formatting node
             let node;
-            if (fullMatch.startsWith("***")) {
-                node = new BoldItalicNode();
-            } else if (fullMatch.startsWith("**")) {
-                node = new BoldNode();
-            } else {
-                node = new ItalicNode();
-            }
+            if (fullMatch.startsWith("***")) node = new BoldItalicNode();
+            else if (fullMatch.startsWith("**")) node = new BoldNode();
+            else node = new ItalicNode();
 
             node.append(new TextNode(content));
             root.append(node);
@@ -103,15 +137,11 @@ export class MarkdownParser {
             lastIndex = start + fullMatch.length;
         }
 
-        // 4. Remaining plain text after the last segment
         if (lastIndex < text.length) {
             root.append(new TextNode(text.slice(lastIndex)));
         }
-
-        return root;
     }
 }
-
 /**
  * Serializes the AST into YouTube description syntax:
  * bold         → *text*
@@ -240,20 +270,27 @@ export class MarkdownToYouTube {
     #parser;
     #youtubeSerializer;
     #htmlSerializer;
+    #stripAngles;
 
     constructor(options = {}) {
         this.#parser = new MarkdownParser(options);
         this.#youtubeSerializer = new YouTubeSerializer(options);
         this.#htmlSerializer = new HtmlPreviewSerializer();
+        this.#stripAngles = options.stripAngleBrackets ?? false;
     }
 
     convert(text) {
         const tree = this.#parser.parse(text);
 
+        let result = this.#youtubeSerializer.serialize(tree);
+        const angleBrackets = AngleBrackets.count(result);
+        if (this.#stripAngles) result = AngleBrackets.strip(result);
+
         return {
             tree,
-            result: this.#youtubeSerializer.serialize(tree),
+            result,
             htmlPreview: this.#htmlSerializer.serialize(tree),
+            warnings: { angleBrackets },
         };
     }
 
